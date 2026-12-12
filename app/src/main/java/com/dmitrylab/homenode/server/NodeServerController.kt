@@ -24,7 +24,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlin.concurrent.thread
 
-const val DEFAULT_LINUX_NODE_URL = "http://127.0.0.1:8090"
+const val DEFAULT_LINUX_NODE_URL = "http://192.168.43.218:8090"
 
 enum class ServerStatus { STOPPED, STARTING, RUNNING, STOPPING }
 
