@@ -12,7 +12,7 @@ android {
 
     defaultConfig {
         applicationId = "com.dmitrylab.homenode"
-        minSdk = 26
+        minSdk = 24
         targetSdk = 37
         versionCode = 1
         versionName = "1.0"
@@ -54,7 +54,7 @@ android {
 dependencies {
     // Ktor (сервер)
     implementation(libs.ktor.server.core)
-    implementation(libs.ktor.server.netty)
+    implementation("io.ktor:ktor-server-cio:3.0.3")
     implementation(libs.ktor.server.content.negotiation)
     implementation(libs.ktor.serialization.kotlinx.json)
     implementation(libs.ktor.client.core)

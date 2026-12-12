@@ -8,6 +8,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -15,71 +17,117 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.dmitrylab.homenode.ledger.LedgerSyncClient
+import com.dmitrylab.homenode.ledger.LedgerSyncCoordinator
+import com.dmitrylab.homenode.ledger.SyncedDraftEntry
+import com.dmitrylab.homenode.server.DEFAULT_LINUX_NODE_URL
 import com.dmitrylab.homenode.server.HomeNodeService
 import com.dmitrylab.homenode.server.NodeServerController
 import com.dmitrylab.homenode.server.ServerStatus
+import com.dmitrylab.homenode.ui.ServerStatusCard
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    private val draftsState = mutableStateOf<List<SyncedDraftEntry>>(emptyList())
+    private val syncNoteState = mutableStateOf<String?>(null)
+    private val linuxUrlState = mutableStateOf(DEFAULT_LINUX_NODE_URL)
+    private val sendingState = mutableStateOf(false)
 
     private val requestNotificationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) {
             HomeNodeService.startService(this)
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        linuxUrlState.value = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            .getString(KEY_LINUX_URL, DEFAULT_LINUX_NODE_URL) ?: DEFAULT_LINUX_NODE_URL
 
         setContent {
             val status by NodeServerController.status.collectAsState()
             val lastError by NodeServerController.lastError.collectAsState()
-
+            val scope = rememberCoroutineScope()
             val isActive = status == ServerStatus.RUNNING || status == ServerStatus.STARTING
-            val isTransitioning = status == ServerStatus.STARTING || status == ServerStatus.STOPPING
-
-            val statusLabel = when (status) {
-                ServerStatus.STOPPED -> "Сервер остановлен"
-                ServerStatus.STARTING -> "Запуск сервера..."
-                ServerStatus.RUNNING -> "Сервер запущен на порту 8080"
-                ServerStatus.STOPPING -> "Остановка сервера..."
-            }
 
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
+                        modifier = Modifier.fillMaxSize().padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text(text = "HomeNode API", fontSize = 24.sp)
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(text = statusLabel, fontSize = 16.sp)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(text = "Локально: http://127.0.0.1:8080/", fontSize = 12.sp)
+                        ServerStatusCard(
+                            status = status,
+                            lastError = lastError,
+                            onToggle = {
+                                if (isActive) HomeNodeService.stopService(this@MainActivity)
+                                else startServerWithPermissionCheck()
+                            },
+                            onCopied = { syncNoteState.value = it }
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = linuxUrlState.value,
+                            onValueChange = { value ->
+                                linuxUrlState.value = value
+                                getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                                    .edit().putString(KEY_LINUX_URL, value.trim()).apply()
+                            },
+                            label = { Text("home-node-linux URL") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = {
+                                scope.launch {
+                                    runCatching {
+                                        withContext(Dispatchers.IO) { LedgerSyncClient.listConfirmedDrafts(contentResolver) }
+                                    }.onSuccess {
+                                        draftsState.value = it
+                                        syncNoteState.value = "Подтверждённых черновиков: ${it.size}"
+                                    }.onFailure {
+                                        syncNoteState.value = "Ошибка опроса: ${it.message}"
+                                    }
+                                }
+                            }) { Text("Опросить Ledger") }
 
-                        if (lastError != null) {
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = "Ошибка: $lastError",
-                                color = MaterialTheme.colorScheme.error,
-                                fontSize = 12.sp
-                            )
+                            Button(
+                                enabled = !sendingState.value && draftsState.value.isNotEmpty(),
+                                onClick = {
+                                    val batch = draftsState.value
+                                    val url = linuxUrlState.value.trim()
+                                    sendingState.value = true
+                                    scope.launch {
+                                        val res = runCatching {
+                                            withContext(Dispatchers.IO) {
+                                                LedgerSyncCoordinator.sendAndAck(contentResolver, batch, url)
+                                            }
+                                        }
+                                        sendingState.value = false
+                                        res.onSuccess { s ->
+                                            draftsState.value = s.remaining
+                                            syncNoteState.value = "Отправлено по ACK: ${s.deleted}, оставлено: ${s.held}"
+                                        }.onFailure {
+                                            syncNoteState.value = "Ошибка отправки: ${it.message}"
+                                        }
+                                    }
+                                }
+                            ) { Text(if (sendingState.value) "Отправка..." else "Отправить в Linux") }
                         }
-
-                        Spacer(modifier = Modifier.height(24.dp))
-
-                        Button(
-                            enabled = !isTransitioning,
-                            onClick = {
-                                if (isActive) {
-                                    HomeNodeService.stopService(this@MainActivity)
-                                } else {
-                                    startServerWithPermissionCheck()
+                        syncNoteState.value?.let {
+                            Spacer(Modifier.height(8.dp))
+                            Text(it, fontSize = 12.sp)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                            items(draftsState.value, key = { it.fileName }) { item ->
+                                Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                                    Text(item.fileName, fontSize = 14.sp)
+                                    Text("${item.sizeBytes} B · ${item.sha256.take(12)}", fontSize = 11.sp)
                                 }
                             }
-                        ) {
-                            Text(if (isActive) "Выключить сервер" else "Включить сервер")
                         }
                     }
                 }
@@ -88,17 +136,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startServerWithPermissionCheck() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-
-            if (!granted) {
-                requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                return
-            }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
         }
         HomeNodeService.startService(this)
+    }
+
+    companion object {
+        private const val PREFS_NAME = "homenode_sync"
+        private const val KEY_LINUX_URL = "linux_base_url"
     }
 }
