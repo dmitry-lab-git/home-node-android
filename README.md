@@ -50,3 +50,11 @@ Home-Node turns an Android phone into a modular, local-first API server. It is d
 1. В `cmd`: `adb reverse tcp:8090 tcp:8090`.
 2. В поле URL в `HomeNode` временно вписать `http://127.0.0.1:8090`.
 3. После возврата на Wi-Fi вернуть `http://<WIN_IP>:8090`.
+
+## LLM Agent Context Export
+
+- **WSL Project Path:** `/mnt/c/Users/FUJITSU-U745/AndroidStudioProjects/HomeNode/app/src/main`
+- **Downloads Export Command (WSL):**
+```bash
+OUT="/mnt/c/Users/FUJITSU-U745/Downloads/home_node_android_context.txt"; PROJ="/mnt/c/Users/FUJITSU-U745/AndroidStudioProjects/HomeNode/app/src/main"; { find "\$PROJ" -maxdepth 5 -not -path '*/.*'; cat "PROJ/AndroidManifest.xml"; find "PROJ/java" -name "*.kt" | sort | while read -r f; do echo -e "\n--- FILE: \${f#PROJ/ ---"; cat "f"; done; } > "\(OUT" && wc -l "\)OUT"
+```
