@@ -83,10 +83,10 @@ class MainActivity : ComponentActivity() {
                             OutlinedButton(onClick = {
                                 scope.launch {
                                     runCatching {
-                                        withContext(Dispatchers.IO) { LedgerSyncClient.listConfirmedDrafts(contentResolver) }
+                                        withContext(Dispatchers.IO) { LedgerSyncClient.listAllConfirmed(contentResolver) }
                                     }.onSuccess {
                                         draftsState.value = it
-                                        syncNoteState.value = "Подтверждённых черновиков: ${it.size}"
+                                        syncNoteState.value = "Подтверждённых записей: ${it.size}"
                                     }.onFailure {
                                         syncNoteState.value = "Ошибка опроса: ${it.message}"
                                     }

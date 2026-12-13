@@ -8,18 +8,20 @@ data class SyncedDraftEntry(
     val draftId: String,
     val fileName: String,
     val sha256: String,
-    val sizeBytes: Long
+    val sizeBytes: Long,
+    val folder: String = "records"
 )
 
 object LedgerSyncClient {
 
     private const val AUTHORITY = "dev.dmitrylab.ledger.sync"
-    private val DRAFTS_URI: Uri = Uri.parse("content://$AUTHORITY/drafts")
 
-    fun listConfirmedDrafts(resolver: ContentResolver): List<SyncedDraftEntry> {
+    private fun folderUri(folder: String): Uri = Uri.parse("content://$AUTHORITY/$folder")
+
+    fun listConfirmed(resolver: ContentResolver, folder: String = "records"): List<SyncedDraftEntry> {
         val items = mutableListOf<SyncedDraftEntry>()
-        resolver.query(DRAFTS_URI, null, null, null, null)?.use { cursor ->
-            val idIdx = cursor.getColumnIndexOrThrow("draft_id")
+        resolver.query(folderUri(folder), null, null, null, null)?.use { cursor ->
+            val idIdx = cursor.getColumnIndex("record_id").takeIf { it >= 0 } ?: cursor.getColumnIndexOrThrow("draft_id")
             val nameIdx = cursor.getColumnIndexOrThrow("file_name")
             val shaIdx = cursor.getColumnIndexOrThrow("sha256")
             val sizeIdx = cursor.getColumnIndexOrThrow("size_bytes")
@@ -32,29 +34,32 @@ object LedgerSyncClient {
                     draftId = draftId,
                     fileName = fileName,
                     sha256 = sha256,
-                    sizeBytes = sizeBytes
+                    sizeBytes = sizeBytes,
+                    folder = folder
                 )
             }
         }
         return items
     }
 
-    fun readDraftBytes(resolver: ContentResolver, fileName: String): ByteArray? {
-        val uri = DRAFTS_URI.buildUpon().appendPath(fileName).build()
+    fun listAllConfirmed(resolver: ContentResolver): List<SyncedDraftEntry> =
+        listConfirmed(resolver, "records") + listConfirmed(resolver, "snapshots")
+
+    fun readBytes(resolver: ContentResolver, entry: SyncedDraftEntry): ByteArray? {
+        val uri = folderUri(entry.folder).buildUpon().appendPath(entry.fileName).build()
         return resolver.openInputStream(uri)?.use { it.readBytes() }
     }
 
-    fun markDraftSent(
+    fun markSent(
         resolver: ContentResolver,
-        fileName: String,
-        expectedSha256: String,
+        entry: SyncedDraftEntry,
         pickedUpAt: String,
         ackedDbAt: String,
         batchId: String
     ): Boolean {
-        val uri = DRAFTS_URI.buildUpon().appendPath(fileName).build()
+        val uri = folderUri(entry.folder).buildUpon().appendPath(entry.fileName).build()
         val values = ContentValues().apply {
-            put("expected_sha256", expectedSha256)
+            put("expected_sha256", entry.sha256)
             put("picked_up_at", pickedUpAt)
             put("acked_db_at", ackedDbAt)
             put("batch_id", batchId)

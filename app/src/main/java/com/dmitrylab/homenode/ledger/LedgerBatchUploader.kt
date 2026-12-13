@@ -22,54 +22,52 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.time.Instant
 import java.util.UUID
 
-data class BatchDraftAck(
-    val draftId: String,
-    val sha256: String,
-    val status: String
-) {
-    val canMarkSent: Boolean
-        get() = status == "inserted" || status == "duplicate"
+data class BatchDraftAck(val draftId: String, val sha256: String, val status: String) {
+    val canMarkSent: Boolean get() = status == "inserted" || status == "duplicate"
 }
 
-data class BatchUploadResult(
-    val batchId: String,
-    val pickedUpAt: String,
-    val acks: List<BatchDraftAck>
-)
+data class BatchUploadResult(val batchId: String, val pickedUpAt: String, val acks: List<BatchDraftAck>)
 
 object LedgerBatchUploader {
 
     private val client = HttpClient(CIO)
     private val json = Json { ignoreUnknownKeys = true }
 
-    suspend fun uploadDrafts(
+    suspend fun uploadBatch(
         resolver: ContentResolver,
-        drafts: List<SyncedDraftEntry>,
+        entries: List<SyncedDraftEntry>,
         linuxBaseUrl: String = DEFAULT_LINUX_NODE_URL
     ): BatchUploadResult {
         val pickedUpAt = Instant.now().toString()
-        val loaded = drafts.mapNotNull { entry ->
-            val bytes = LedgerSyncClient.readDraftBytes(resolver, entry.fileName) ?: return@mapNotNull null
-            entry to bytes
-        }
+        val loaded = entries.mapNotNull { e -> LedgerSyncClient.readBytes(resolver, e)?.let { e to it } }
         val batchId = "$pickedUpAt-${UUID.randomUUID().toString().take(8)}"
-        if (loaded.isEmpty()) {
-            return BatchUploadResult(batchId = batchId, pickedUpAt = pickedUpAt, acks = emptyList())
-        }
+        if (loaded.isEmpty()) return BatchUploadResult(batchId, pickedUpAt, emptyList())
 
+        val drafts = loaded.filter { it.first.folder == "records" }
+        val snapshots = loaded.filter { it.first.folder == "snapshots" }
         val manifest = buildJsonObject {
             put("schema_version", JsonPrimitive(1))
             put("batch_id", JsonPrimitive(batchId))
             put("source_app", JsonPrimitive("dev.dmitrylab.ledger"))
             put("source_device", JsonPrimitive("SM-J710F"))
             put("created_at", JsonPrimitive(pickedUpAt))
-            put("drafts", buildJsonArray {
-                loaded.forEach { (entry, bytes) ->
+            put("records", buildJsonArray {
+                drafts.forEach { (e, b) ->
                     add(buildJsonObject {
-                        put("draft_id", JsonPrimitive(entry.draftId))
-                        put("path", JsonPrimitive("drafts/${entry.fileName}"))
-                        put("sha256", JsonPrimitive(entry.sha256))
-                        put("size_bytes", JsonPrimitive(bytes.size))
+                        put("record_id", JsonPrimitive(e.draftId))
+                        put("path", JsonPrimitive("records/${e.fileName}"))
+                        put("sha256", JsonPrimitive(e.sha256))
+                        put("size_bytes", JsonPrimitive(b.size))
+                    })
+                }
+            })
+            put("snapshots", buildJsonArray {
+                snapshots.forEach { (e, b) ->
+                    add(buildJsonObject {
+                        put("snapshot_id", JsonPrimitive(e.draftId))
+                        put("path", JsonPrimitive("snapshots/${e.fileName}"))
+                        put("sha256", JsonPrimitive(e.sha256))
+                        put("size_bytes", JsonPrimitive(b.size))
                     })
                 }
             })
@@ -81,41 +79,37 @@ object LedgerBatchUploader {
             url = url,
             formData = formData {
                 append("manifest", manifest)
-                loaded.forEach { (entry, bytes) ->
-                    val relPath = "drafts/${entry.fileName}"
-                    append(
-                        key = "files",
-                        value = bytes,
-                        headers = Headers.build {
-                            append(HttpHeaders.ContentType, "application/json")
-                            append(HttpHeaders.ContentDisposition, "filename=\"$relPath\"")
-                        }
-                    )
+                loaded.forEach { (e, bytes) ->
+                    val relPath = "${e.folder}/${e.fileName}"
+                    append("files", bytes, Headers.build {
+                        append(HttpHeaders.ContentType, "application/json")
+                        append(HttpHeaders.ContentDisposition, "filename=\"$relPath\"")
+                    })
                 }
             }
         )
-
         val body = response.bodyAsText()
-        if (!response.status.isSuccess()) {
-            error("HTTP ${response.status.value}: $body")
-        }
-        return BatchUploadResult(batchId = batchId, pickedUpAt = pickedUpAt, acks = parseAcks(body))
+        if (!response.status.isSuccess()) error("HTTP ${response.status.value}: $body")
+        return BatchUploadResult(batchId, pickedUpAt, parseAcks(body))
     }
 
     private fun parseAcks(body: String): List<BatchDraftAck> {
         val root: JsonObject = json.parseToJsonElement(body).jsonObject
-        val ok = root["ok"]?.jsonPrimitive?.content == "true"
-        if (!ok) {
-            val err = root["error"]?.toString() ?: body
-            error("Linux error: $err")
+        if (root["ok"]?.jsonPrimitive?.content != "true") {
+            error("Linux error: ${root["error"]?.toString() ?: body}")
         }
-        val drafts = root["data"]?.jsonObject?.get("drafts")?.jsonArray ?: return emptyList()
-        return drafts.mapNotNull { el ->
-            val obj = el.jsonObject
-            val draftId = obj["draft_id"]?.jsonPrimitive?.content ?: return@mapNotNull null
-            val sha256 = obj["sha256"]?.jsonPrimitive?.content ?: return@mapNotNull null
-            val status = obj["status"]?.jsonPrimitive?.content ?: return@mapNotNull null
-            BatchDraftAck(draftId = draftId, sha256 = sha256, status = status)
-        }
+        val data = root["data"]?.jsonObject ?: return emptyList()
+        val draftAcks = parseSection(data["records"]?.jsonArray, "record_id")
+        val snapAcks = parseSection(data["snapshots"]?.jsonArray, "snapshot_id")
+        return draftAcks + snapAcks
     }
+
+    private fun parseSection(arr: JsonArray?, idKey: String): List<BatchDraftAck> =
+        arr.orEmpty().mapNotNull { el ->
+            val obj = el.jsonObject
+            val id = obj[idKey]?.jsonPrimitive?.content ?: return@mapNotNull null
+            val sha = obj["sha256"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            val st = obj["status"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            BatchDraftAck(id, sha, st)
+        }
 }
