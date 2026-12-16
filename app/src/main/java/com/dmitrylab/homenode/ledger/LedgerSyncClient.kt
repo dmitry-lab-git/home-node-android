@@ -43,7 +43,9 @@ object LedgerSyncClient {
     }
 
     fun listAllConfirmed(resolver: ContentResolver): List<SyncedDraftEntry> =
-        listConfirmed(resolver, "records") + listConfirmed(resolver, "snapshots")
+        listConfirmed(resolver, "records") +
+            listConfirmed(resolver, "snapshots") +
+            listConfirmed(resolver, "receipts")
 
     fun readBytes(resolver: ContentResolver, entry: SyncedDraftEntry): ByteArray? {
         val uri = folderUri(entry.folder).buildUpon().appendPath(entry.fileName).build()

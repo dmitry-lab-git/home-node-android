@@ -58,3 +58,6 @@ Home-Node turns an Android phone into a modular, local-first API server. It is d
 ```bash
 OUT="/mnt/c/Users/FUJITSU-U745/Downloads/home_node_android_context.txt"; PROJ="/mnt/c/Users/FUJITSU-U745/AndroidStudioProjects/HomeNode/app/src/main"; { find "\$PROJ" -maxdepth 5 -not -path '*/.*'; cat "PROJ/AndroidManifest.xml"; find "PROJ/java" -name "*.kt" | sort | while read -r f; do echo -e "\n--- FILE: \${f#PROJ/ ---"; cat "f"; done; } > "\(OUT" && wc -l "\)OUT"
 ```
+
+## Terminal Output Rule
+- **Rule:** Never print large info blocks or file dumps to terminal stdout; always redirect them to a file in `/mnt/c/Users/FUJITSU-U745/Downloads/`.

@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.dmitrylab.homenode.ledger.LedgerReconcileClient
 import com.dmitrylab.homenode.ledger.LedgerSyncClient
 import com.dmitrylab.homenode.ledger.LedgerSyncCoordinator
 import com.dmitrylab.homenode.ledger.SyncedDraftEntry
@@ -115,6 +116,38 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             ) { Text(if (sendingState.value) "Отправка..." else "Отправить в Linux") }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                enabled = !sendingState.value,
+                                onClick = {
+                                    val url = linuxUrlState.value.trim()
+                                    sendingState.value = true
+                                    scope.launch {
+                                        val res = runCatching {
+                                            withContext(Dispatchers.IO) { LedgerReconcileClient.fetchReport(contentResolver, url) }
+                                        }
+                                        sendingState.value = false
+                                        syncNoteState.value = res.getOrElse { "Ошибка отчёта: ${it.message}" }
+                                    }
+                                }
+                            ) { Text("Отчёт счетов") }
+
+                            OutlinedButton(
+                                enabled = !sendingState.value,
+                                onClick = {
+                                    val url = linuxUrlState.value.trim()
+                                    sendingState.value = true
+                                    scope.launch {
+                                        val res = runCatching {
+                                            withContext(Dispatchers.IO) { LedgerReconcileClient.runReconcile(contentResolver, url) }
+                                        }
+                                        sendingState.value = false
+                                        syncNoteState.value = res.getOrElse { "Ошибка сверки: ${it.message}" }
+                                    }
+                                }
+                            ) { Text("Акт сверки") }
                         }
                         syncNoteState.value?.let {
                             Spacer(Modifier.height(8.dp))

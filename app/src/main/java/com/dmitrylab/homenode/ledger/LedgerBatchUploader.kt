@@ -45,6 +45,8 @@ object LedgerBatchUploader {
 
         val drafts = loaded.filter { it.first.folder == "records" }
         val snapshots = loaded.filter { it.first.folder == "snapshots" }
+        val receipts = loaded.filter { it.first.folder == "receipts" }
+
         val manifest = buildJsonObject {
             put("schema_version", JsonPrimitive(1))
             put("batch_id", JsonPrimitive(batchId))
@@ -71,7 +73,18 @@ object LedgerBatchUploader {
                     })
                 }
             })
-            put("unlinked_receipts", JsonArray(emptyList()))
+            put("unlinked_receipts", buildJsonArray {
+                receipts.forEach { (e, b) ->
+                    add(buildJsonObject {
+                        put("receipt_id", JsonPrimitive(e.draftId))
+                        put("path", JsonPrimitive("receipts/${e.fileName}"))
+                        put("sha256", JsonPrimitive(e.sha256))
+                        put("size_bytes", JsonPrimitive(b.size))
+                        put("mime_type", JsonPrimitive(mimeFor(e.fileName)))
+                        put("is_important", JsonPrimitive(e.fileName.startsWith("IMP__")))
+                    })
+                }
+            })
         }.toString()
 
         val url = "${linuxBaseUrl.trimEnd('/')}/api/v1/projects/household/ledger/batches"
@@ -82,7 +95,7 @@ object LedgerBatchUploader {
                 loaded.forEach { (e, bytes) ->
                     val relPath = "${e.folder}/${e.fileName}"
                     append("files", bytes, Headers.build {
-                        append(HttpHeaders.ContentType, "application/json")
+                        append(HttpHeaders.ContentType, mimeFor(e.fileName))
                         append(HttpHeaders.ContentDisposition, "filename=\"$relPath\"")
                     })
                 }
@@ -93,15 +106,24 @@ object LedgerBatchUploader {
         return BatchUploadResult(batchId, pickedUpAt, parseAcks(body))
     }
 
+    private fun mimeFor(fileName: String): String = when (fileName.substringAfterLast('.', "").lowercase()) {
+        "json" -> "application/json"
+        "jpg", "jpeg" -> "image/jpeg"
+        "png" -> "image/png"
+        "webp" -> "image/webp"
+        "pdf" -> "application/pdf"
+        else -> "application/octet-stream"
+    }
+
     private fun parseAcks(body: String): List<BatchDraftAck> {
         val root: JsonObject = json.parseToJsonElement(body).jsonObject
         if (root["ok"]?.jsonPrimitive?.content != "true") {
             error("Linux error: ${root["error"]?.toString() ?: body}")
         }
         val data = root["data"]?.jsonObject ?: return emptyList()
-        val draftAcks = parseSection(data["records"]?.jsonArray, "record_id")
-        val snapAcks = parseSection(data["snapshots"]?.jsonArray, "snapshot_id")
-        return draftAcks + snapAcks
+        return parseSection(data["records"]?.jsonArray, "record_id") +
+            parseSection(data["snapshots"]?.jsonArray, "snapshot_id") +
+            parseSection(data["unlinked_receipts"]?.jsonArray, "receipt_id")
     }
 
     private fun parseSection(arr: JsonArray?, idKey: String): List<BatchDraftAck> =

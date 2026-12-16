@@ -36,6 +36,15 @@
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <receiver
+            android:name=".ledger.LedgerCommandReceiver"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="dev.dmitrylab.ledger.permission.SYNC">
+            <intent-filter>
+                <action android:name="com.dmitrylab.homenode.ACTION_LEDGER_COMMAND" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>
