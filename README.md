@@ -61,3 +61,24 @@ OUT="/mnt/c/Users/FUJITSU-U745/Downloads/home_node_android_context.txt"; PROJ="/
 
 ## Terminal Output Rule
 - **Rule:** Never print large info blocks or file dumps to terminal stdout; always redirect them to a file in `/mnt/c/Users/FUJITSU-U745/Downloads/`.
+
+<!-- ANDROID_CLI_PATHS_START -->
+## Build & ADB (WSL / Windows)
+
+- Project dir (Windows): `C:\Users\FUJITSU-U745\AndroidStudioProjects\HomeNode`
+- Project dir (WSL): `/mnt/c/Users/FUJITSU-U745/AndroidStudioProjects/HomeNode`
+- JDK (`JAVA_HOME`): `C:\Program Files\Android\Android Studio\jbr`
+- ADB (Windows): `C:\Users\FUJITSU-U745\AppData\Local\Android\Sdk\platform-tools\adb.exe`
+- ADB (WSL): `/mnt/c/Users/FUJITSU-U745/AppData/Local/Android/Sdk/platform-tools/adb.exe`
+- Debug APK: `C:\Users\FUJITSU-U745\AndroidStudioProjects\HomeNode\app\build\outputs\apk\debug\app-debug.apk`
+- Package / `applicationId`: `com.dmitrylab.homenode`
+
+```bash
+# Build debug APK from WSL
+cmd.exe /c "set JAVA_HOME=C:\Program Files\Android\Android Studio\jbr&& cd /d C:\Users\FUJITSU-U745\AndroidStudioProjects\HomeNode && gradlew.bat assembleDebug"
+
+# Check connected device and install APK directly from WSL
+ADB="/mnt/c/Users/FUJITSU-U745/AppData/Local/Android/Sdk/platform-tools/adb.exe"
+"$ADB" devices && "$ADB" install -r 'C:\Users\FUJITSU-U745\AndroidStudioProjects\HomeNode\app\build\outputs\apk\debug\app-debug.apk'
+```
+<!-- ANDROID_CLI_PATHS_END -->

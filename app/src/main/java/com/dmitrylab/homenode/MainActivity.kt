@@ -21,6 +21,9 @@ import com.dmitrylab.homenode.ledger.LedgerReconcileClient
 import com.dmitrylab.homenode.ledger.LedgerSyncClient
 import com.dmitrylab.homenode.ledger.LedgerSyncCoordinator
 import com.dmitrylab.homenode.ledger.SyncedDraftEntry
+import com.dmitrylab.homenode.household.HouseholdSyncClient
+import com.dmitrylab.homenode.household.HouseholdSyncCoordinator
+import com.dmitrylab.homenode.household.SyncedDraftEntry as HouseholdSyncedDraftEntry
 import com.dmitrylab.homenode.server.DEFAULT_LINUX_NODE_URL
 import com.dmitrylab.homenode.server.HomeNodeService
 import com.dmitrylab.homenode.server.NodeServerController
@@ -32,6 +35,7 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val draftsState = mutableStateOf<List<SyncedDraftEntry>>(emptyList())
+    private val householdDraftsState = mutableStateOf<List<HouseholdSyncedDraftEntry>>(emptyList())
     private val syncNoteState = mutableStateOf<String?>(null)
     private val linuxUrlState = mutableStateOf(DEFAULT_LINUX_NODE_URL)
     private val sendingState = mutableStateOf(false)
@@ -116,6 +120,44 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             ) { Text(if (sendingState.value) "Отправка..." else "Отправить в Linux") }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = {
+                                scope.launch {
+                                    runCatching {
+                                        withContext(Dispatchers.IO) { HouseholdSyncClient.listAllConfirmed(contentResolver) }
+                                    }.onSuccess {
+                                        householdDraftsState.value = it
+                                        syncNoteState.value = "Household подтверждённых записей: ${it.size}"
+                                    }.onFailure {
+                                        syncNoteState.value = "Ошибка опроса Household: ${it.message}"
+                                    }
+                                }
+                            }) { Text("Опросить Household") }
+
+                            Button(
+                                enabled = !sendingState.value && householdDraftsState.value.isNotEmpty(),
+                                onClick = {
+                                    val batch = householdDraftsState.value
+                                    val url = linuxUrlState.value.trim()
+                                    sendingState.value = true
+                                    scope.launch {
+                                        val res = runCatching {
+                                            withContext(Dispatchers.IO) {
+                                                HouseholdSyncCoordinator.sendAndAck(contentResolver, batch, url)
+                                            }
+                                        }
+                                        sendingState.value = false
+                                        res.onSuccess { s ->
+                                            householdDraftsState.value = s.remaining
+                                            syncNoteState.value = "Household отправлено по ACK: ${s.deleted}, оставлено: ${s.held}"
+                                        }.onFailure {
+                                            syncNoteState.value = "Ошибка отправки Household: ${it.message}"
+                                        }
+                                    }
+                                }
+                            ) { Text(if (sendingState.value) "Отправка..." else "Отправить Household") }
                         }
                         Spacer(Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
